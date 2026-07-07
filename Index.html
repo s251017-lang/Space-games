@@ -1,0 +1,240 @@
+import pygame
+import random
+import math
+
+# 初始化 Pygame
+pygame.init()
+pygame.mixer.init()
+
+# 視窗設定
+SCREEN_WIDTH = 800
+SCREEN_HEIGHT = 600
+screen = pygame.display.set_caption("星空戰紀：寒冬逆襲")
+screen = pygame.display.set_mode((SCREEN_WIDTH, SCREEN_HEIGHT))
+clock = pygame.time.Clock()
+
+# 顏色定義
+WHITE = (255, 255, 255)
+BLACK = (0, 0, 0)
+RED = (255, 0, 0)
+GREEN = (0, 255, 0)
+BLUE = (0, 191, 255)
+YELLOW = (255, 215, 0)
+
+# 生成簡單的「飛雪/寒風聲效」（利用數學波形模擬）
+def create_snow_sound():
+    sample_rate = 22050
+    duration = 1.0  # 秒
+    n_samples = int(sample_rate * duration)
+    buf = bytearray()
+    for i in range(n_samples):
+        # 產生白噪音模擬風雪聲
+        val = int(random.uniform(-32768, 32767))
+        buf.extend(val.to_bytes(2, byteorder='little', signed=True))
+    return pygame.mixer.Sound(buffer=buf)
+
+try:
+    snow_sound = create_snow_sound()
+    # 讓背景風雪聲循環播放
+    snow_sound.play(loops=-1)
+except:
+    pass
+
+# 背景：太空與飛雪效果
+stars = [[random.randint(0, SCREEN_WIDTH), random.randint(0, SCREEN_HEIGHT), random.randint(1, 3)] for _ in range(100)]
+
+# 玩家飛船類別
+class Player(pygame.sprite.Sprite):
+    def __init__(self):
+        super().__init__()
+        self.image = pygame.Surface((50, 40), pygame.SRCALPHA)
+        pygame.draw.polygon(self.image, BLUE, [(25, 0), (0, 40), (50, 40)])
+        self.rect = self.image.get_rect()
+        self.rect.centerx = SCREEN_WIDTH // 2
+        self.rect.bottom = SCREEN_HEIGHT - 20
+        self.speed = 6
+        self.max_hp = 100
+        self.hp = self.max_hp
+        self.skill_cd = 0  # 技能冷卻時間
+
+    def update(self):
+        keys = pygame.key.get_pressed()
+        if keys[pygame.K_LEFT] and self.rect.left > 0:
+            self.rect.x -= self.speed
+        if keys[pygame.K_RIGHT] and self.rect.right < SCREEN_WIDTH:
+            self.rect.x += self.speed
+        
+        if self.skill_cd > 0:
+            self.skill_cd -= 1
+
+    def shoot(self):
+        return Bullet(self.rect.centerx, self.rect.top)
+
+    def use_skill(self):
+        if self.skill_cd == 0:
+            self.skill_cd = 180  # 3秒冷卻 (60 FPS * 3)
+            # 釋放全螢幕散彈技能
+            return [Bullet(self.rect.centerx, self.rect.top, angle) for angle in [-15, -7, 0, 7, 15]]
+        return []
+
+# 子彈類別
+class Bullet(pygame.sprite.Sprite):
+    def __init__(self, x, y, angle=0):
+        super().__init__()
+        self.image = pygame.Surface((6, 15))
+        self.image.fill(YELLOW)
+        self.rect = self.image.get_rect()
+        self.rect.centerx = x
+        self.rect.bottom = y
+        self.speed = -10
+        self.angle = math.radians(angle)
+
+    def update(self):
+        self.rect.x += int(self.speed * math.sin(self.angle))
+        self.rect.y += int(self.speed * math.cos(self.angle))
+        if self.rect.bottom < 0:
+            self.kill()
+
+# 敵機類別
+class Enemy(pygame.sprite.Sprite):
+    def __init__(self):
+        super().__init__()
+        self.image = pygame.Surface((30, 30))
+        self.image.fill(RED)
+        self.rect = self.image.get_rect()
+        self.rect.x = random.randint(0, SCREEN_WIDTH - 30)
+        self.rect.y = random.randint(-100, -40)
+        self.speed = random.randint(2, 5)
+
+    def update(self):
+        self.rect.y += self.speed
+        if self.rect.top > SCREEN_HEIGHT:
+            self.rect.x = random.randint(0, SCREEN_WIDTH - 30)
+            self.rect.y = random.randint(-100, -40)
+            self.speed = random.randint(2, 5)
+
+# 初始化精靈群組
+all_sprites = pygame.sprite.Group()
+bullets = pygame.sprite.Group()
+enemies = pygame.sprite.Group()
+
+player = Player()
+all_sprites.add(player)
+
+for _ in range(8):
+    enemy = Enemy()
+    all_sprites.add(enemy)
+    enemies.add(enemy)
+
+# 文字字型設定
+font = pygame.font.SysFont("arial", 24)
+large_font = pygame.font.SysFont("arial", 64)
+
+# 遊戲主迴圈控制
+running = True
+game_over = False
+score = 0
+
+while running:
+    clock.tick(60)
+    
+    # 1. 事件處理
+    for event in pygame.event.get():
+        if event.type == pygame.QUIT:
+            running = False
+        elif event.type == pygame.KEYDOWN:
+            if not game_over:
+                if event.key == pygame.K_SPACE:  # 普通射擊
+                    bullet = player.shoot()
+                    all_sprites.add(bullet)
+                    bullets.add(bullet)
+                elif event.key == pygame.K_z:    # 使用散彈技能
+                    new_bullets = player.use_skill()
+                    for b in new_bullets:
+                        all_sprites.add(b)
+                        bullets.add(b)
+            else:
+                if event.key == pygame.K_r:  # 結束頁面按 R 重新開始
+                    # 重新初始化遊戲
+                    game_over = False
+                    player.hp = player.max_hp
+                    score = 0
+                    all_sprites.empty()
+                    bullets.empty()
+                    enemies.empty()
+                    player = Player()
+                    all_sprites.add(player)
+                    for _ in range(8):
+                        enemy = Enemy()
+                        all_sprites.add(enemy)
+                        enemies.add(enemy)
+
+    # 2. 更新數據 (若遊戲未結束)
+    if not game_over:
+        all_sprites.update()
+
+        # 碰撞檢測：子彈打中敵機
+        hits = pygame.sprite.group_with_matches if hasattr(pygame.sprite, 'group_with_matches') else pygame.sprite.groupcollide(enemies, bullets, True, True)
+        for hit in hits:
+            score += 10
+            e = Enemy()
+            all_sprites.add(e)
+            enemies.add(e)
+
+        # 碰撞檢測：敵機撞擊玩家飛船
+        hits = pygame.sprite.spritecollide(player, enemies, True)
+        for hit in hits:
+            player.hp -= 20
+            e = Enemy()
+            all_sprites.add(e)
+            enemies.add(e)
+            if player.hp <= 0:
+                player.hp = 0
+                game_over = True
+
+    # 3. 畫面繪製
+    screen.fill(BLACK)
+
+    # 繪製太空背景與飛雪效果 (星星向下移動模擬飛雪)
+    for star in stars:
+        star[1] += star[2]  # 根據速度向下移動
+        if star[1] > SCREEN_HEIGHT:
+            star[1] = 0
+            star[0] = random.randint(0, SCREEN_WIDTH)
+        pygame.draw.circle(screen, WHITE, (star[0], star[1]), star[2])
+
+    if not game_over:
+        # 繪製所有角色
+        all_sprites.draw(screen)
+
+        # 顯示介面：分數、生命值值、技能狀態
+        score_text = font.render(f"Score: {score}", True, WHITE)
+        screen.blit(score_text, (10, 10))
+
+        # 生命值條
+        pygame.draw.rect(screen, RED, (10, 40, 200, 20))
+        pygame.draw.rect(screen, GREEN, (10, 40, int(200 * (player.hp / player.max_hp)), 20))
+        hp_text = font.render(f"HP: {player.hp}/{player.max_hp}", True, WHITE)
+        screen.blit(hp_text, (220, 36))
+
+        # 技能冷卻顯示
+        cd_text = "Skill [Z]: READY" if player.skill_cd == 0 else f"Skill [Z]: CD {math.ceil(player.skill_cd/60)}s"
+        cd_color = GREEN if player.skill_cd == 0 else RED
+        skill_text = font.render(cd_text, True, cd_color)
+        screen.blit(skill_text, (10, 70))
+        
+        controls_text = font.render("Controls: [Arrow Keys] Move | [Space] Shoot | [Z] Spread Skill", True, WHITE)
+        screen.blit(controls_text, (10, SCREEN_HEIGHT - 30))
+    else:
+        # 結束頁面 (Game Over)
+        go_text = large_font.render("GAME OVER", True, RED)
+        final_score_text = font.render(f"Final Score: {score}", True, WHITE)
+        restart_text = font.render("Press [R] to Restart or Close Window to Quit", True, YELLOW)
+        
+        screen.blit(go_text, (SCREEN_WIDTH // 2 - go_text.get_width() // 2, SCREEN_HEIGHT // 2 - 80))
+        screen.blit(final_score_text, (SCREEN_WIDTH // 2 - final_score_text.get_width() // 2, SCREEN_HEIGHT // 2 + 10))
+        screen.blit(restart_text, (SCREEN_WIDTH // 2 - restart_text.get_width() // 2, SCREEN_HEIGHT // 2 + 60))
+
+    pygame.display.flip()
+
+pygame.quit()
